@@ -1,15 +1,13 @@
-use crate::{Error, Result, path};
+use crate::{Error, Result, manifest::Manifest, path};
 use std::collections::HashSet;
-use vite_manifest::Manifest;
 
 pub(crate) fn validate(manifest: &Manifest) -> Result<()> {
-    let chunks = manifest.manifest();
-    if chunks.is_empty() || chunks.len() > 256 {
+    if manifest.is_empty() || manifest.len() > 256 {
         return Err(Error::Budget);
     }
     let mut files = HashSet::new();
     let mut refs = 0usize;
-    for (key, chunk) in chunks {
+    for (key, chunk) in manifest {
         module_key(key)?;
         path::validate(&chunk.file)?;
         if !files.insert(&chunk.file) {
@@ -48,14 +46,13 @@ pub(crate) fn validate(manifest: &Manifest) -> Result<()> {
             .chain(chunk.dynamic_imports.iter())
             .flatten()
         {
-            if !chunks.contains_key(import) {
+            if !manifest.contains_key(import) {
                 return Err(Error::MissingImport);
             }
         }
     }
-    // Bound the third-party recursive traversal before invoking it. A visited
-    // node ends a cycle; all static/dynamic references were checked above.
-    for key in chunks.keys() {
+    // Bound static import traversal before building asset plans.
+    for key in manifest.keys() {
         depth(manifest, key, 0, &mut HashSet::new())?;
     }
     Ok(())
@@ -72,7 +69,7 @@ fn depth<'a>(
     if level > 16 {
         return Err(Error::Budget);
     }
-    let chunk = manifest.manifest().get(key).ok_or(Error::MissingImport)?;
+    let chunk = manifest.get(key).ok_or(Error::MissingImport)?;
     for import in chunk.imports.iter().flatten() {
         depth(manifest, import, level + 1, seen)?;
     }
