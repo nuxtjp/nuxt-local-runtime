@@ -12,16 +12,40 @@ fn parse(v: Value) -> Result<ProductionAssets, Error> {
 }
 #[test]
 fn actual_parser_generates_deduplicated_ordered_css_module_and_static_preloads() {
-    let assets = parse(sample()).unwrap();
+    let mut value = sample();
+    value["src/main.ts"]["imports"] = json!(["_a.js", "_b.js"]);
+    value["_a.js"] = json!({"file":"assets/a.js","css":["assets/a.css"],"imports":["_shared.js"]});
+    value["_b.js"] = json!({"file":"assets/b.js","css":["assets/b.css"],"imports":["_shared.js"]});
+    let assets = parse(value).unwrap();
     let plan = assets.entry("src/main.ts").unwrap();
     assert_eq!(plan.module_url(), "/assets/main-A.js");
-    assert_eq!(plan.styles(), ["/assets/main.css", "/assets/shared.css"]);
-    assert_eq!(plan.preloads(), ["/assets/shared-B.js"]);
+    assert_eq!(
+        plan.styles(),
+        [
+            "/assets/main.css",
+            "/assets/shared.css",
+            "/assets/a.css",
+            "/assets/b.css"
+        ]
+    );
+    assert_eq!(
+        plan.preloads(),
+        ["/assets/shared-B.js", "/assets/a.js", "/assets/b.js"]
+    );
     assert!(!plan.tags().contains("lazy-C"));
-    assert_eq!(assets.files().len(), 6);
+    assert_eq!(assets.files().len(), 10);
     assert_eq!(
         plan.tags(),
-        "<link rel=\"stylesheet\" href=\"/assets/main.css\">\n<link rel=\"stylesheet\" href=\"/assets/shared.css\">\n<script type=\"module\" src=\"/assets/main-A.js\"></script>\n<link rel=\"modulepreload\" href=\"/assets/shared-B.js\">"
+        concat!(
+            "<link rel=\"stylesheet\" href=\"/assets/main.css\">\n",
+            "<link rel=\"stylesheet\" href=\"/assets/shared.css\">\n",
+            "<link rel=\"stylesheet\" href=\"/assets/a.css\">\n",
+            "<link rel=\"stylesheet\" href=\"/assets/b.css\">\n",
+            "<script type=\"module\" src=\"/assets/main-A.js\"></script>\n",
+            "<link rel=\"modulepreload\" href=\"/assets/shared-B.js\">\n",
+            "<link rel=\"modulepreload\" href=\"/assets/a.js\">\n",
+            "<link rel=\"modulepreload\" href=\"/assets/b.js\">"
+        )
     );
     assert!(matches!(assets.entry("missing"), Err(Error::MissingEntry)));
     assert!(matches!(

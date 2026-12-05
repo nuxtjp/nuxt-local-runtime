@@ -1,6 +1,30 @@
 use crate::{AssetPlan, Error, MAX_MANIFEST_BYTES, Result, validation};
-use std::io::Read;
-use vite_manifest::{Manifest, parse_manifest};
+use serde::{Deserialize, de::IgnoredAny};
+use std::{collections::BTreeMap, io::Read};
+
+pub(crate) type Manifest = BTreeMap<String, Chunk>;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Chunk {
+    pub(crate) file: String,
+    pub(crate) css: Option<Vec<String>>,
+    pub(crate) assets: Option<Vec<String>>,
+    pub(crate) is_entry: Option<bool>,
+    pub(crate) imports: Option<Vec<String>>,
+    pub(crate) dynamic_imports: Option<Vec<String>>,
+    #[serde(rename = "src")]
+    _src: Option<String>,
+    #[serde(rename = "name")]
+    _name: Option<String>,
+    // Vite 8 still emits this legacy field.
+    #[serde(rename = "names")]
+    _names: Option<Vec<String>>,
+    #[serde(rename = "isDynamicEntry")]
+    _is_dynamic_entry: Option<bool>,
+    #[serde(flatten)]
+    unsupported: BTreeMap<String, IgnoredAny>,
+}
 
 pub struct ProductionAssets {
     pub(crate) manifest: Manifest,
@@ -23,29 +47,11 @@ impl ProductionAssets {
         }
         // Unknown interface fields require a reviewed adapter change, rather
         // than silently adopting unsupported Vite features such as import maps.
-        let raw: serde_json::Value =
+        let manifest: Manifest =
             serde_json::from_slice(bytes).map_err(|_| Error::InvalidManifest)?;
-        let fields = [
-            "src",
-            "file",
-            "css",
-            "assets",
-            "isEntry",
-            "name",
-            "names",
-            "isDynamicEntry",
-            "imports",
-            "dynamicImports",
-        ];
-        for value in raw.as_object().ok_or(Error::InvalidManifest)?.values() {
-            let row = value.as_object().ok_or(Error::InvalidManifest)?;
-            if row.keys().any(|key| !fields.contains(&key.as_str())) {
-                return Err(Error::Unsupported);
-            }
+        if manifest.values().any(|chunk| !chunk.unsupported.is_empty()) {
+            return Err(Error::Unsupported);
         }
-        drop(raw);
-        let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidManifest)?;
-        let manifest = parse_manifest(text).map_err(|_| Error::InvalidManifest)?;
         validation::validate(&manifest)?;
         Ok(Self { manifest })
     }
@@ -56,7 +62,6 @@ impl ProductionAssets {
     /// remain the backend adapter's responsibility.
     pub fn files(&self) -> std::collections::BTreeSet<&str> {
         self.manifest
-            .manifest()
             .values()
             .flat_map(|chunk| {
                 std::iter::once(chunk.file.as_str())
